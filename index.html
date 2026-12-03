@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Indexing &amp; Query Optimization – Interactive Lesson (Advanced Databases, Topic 5)</title>
+<meta name="description" content="Interactive lesson: B+ tree indexes, selectivity, cost-based plan choice and composite indexes, with a real SQLite engine running in the browser.">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <p style="margin:0;font-size:.9rem;opacity:.85">Advanced Database Systems · Topic 5 of 7 · Interactive module</p>
+    <h1>Indexing &amp; Query Optimization</h1>
+    <p>Why is one query 1,000× faster than another on the same table? Predict it, test it, explain it.</p>
+    <div class="meta">
+      <span class="pill">⏱ ~90 min</span>
+      <span class="pill">Level: BSc/MSc, knows basic SQL</span>
+      <span class="pill">Self-paced · works on phone</span>
+      <span class="pill">Author: Muhammad Zeeshan (326131-83089, Group 4753)</span>
+    </div>
+  </div>
+</header>
+
+<nav class="steps" aria-label="Lesson steps">
+  <ol id="stepnav">
+    <li><a href="#s0">0 · Diagnostic</a></li>
+    <li><a href="#s1">1 · Situation</a></li>
+    <li><a href="#s2">2 · Outcomes</a></li>
+    <li><a href="#s3">3 · Explain: B+ tree</a></li>
+    <li><a href="#s4">4 · Cost lab</a></li>
+    <li><a href="#s5">5 · Real SQL lab</a></li>
+    <li><a href="#s6">6 · Mini cases</a></li>
+    <li><a href="#s7">7 · Knowledge check</a></li>
+    <li><a href="#s8">8 · Summary &amp; task</a></li>
+  </ol>
+  <div class="progress" aria-hidden="true"><div id="progbar"></div></div>
+</nav>
+
+<main id="main">
+
+<!-- 0 DIAGNOSTIC -->
+<section class="mod" id="s0">
+  <h2><span class="step-no">Step 0</span> Where are you starting from? <span class="time">3 min</span></h2>
+  <p>Answer quickly without looking anything up. This is not graded – it shows what to focus on.</p>
+  <div id="diag"></div>
+  <div id="diagResult" class="callout" hidden></div>
+</section>
+
+<!-- 1 SITUATION -->
+<section class="mod" id="s1">
+  <h2><span class="step-no">Step 1</span> A practical situation <span class="time">5 min</span></h2>
+  <div class="grid2">
+    <div>
+      <p>You run the database for an online shop. The <b>“My orders this month”</b> page runs:</p>
+<pre><code>SELECT * FROM orders
+WHERE customer_id = 10
+  AND created_at &gt;= '2026-10-01';</code></pre>
+      <p>With 50 orders it was instant. Now the table has <b>5 million rows</b> and the page takes <b>4 seconds</b>. Users are leaving.</p>
+    </div>
+    <div class="box">
+      <h3 style="margin-top:0">🔮 Predict first</h3>
+      <p>Which single change will help <i>most</i>?</p>
+      <div id="predict"></div>
+      <p class="time">Keep your prediction in mind – you will verify it with a real database engine in Step 5.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 2 OUTCOMES -->
+<section class="mod" id="s2">
+  <h2><span class="step-no">Step 2</span> What you will be able to do <span class="time">2 min</span></h2>
+  <table>
+    <thead><tr><th>#</th><th>By the end you can…</th><th>Where you show it</th></tr></thead>
+    <tbody>
+      <tr><td>LO1</td><td>Explain how a B+ tree index finds one key or a range in O(log n) page reads, and why hash indexes cannot do ranges.</td><td>Step 3 tree explorer + quiz</td></tr>
+      <tr><td>LO2</td><td>Estimate selectivity / cardinality and predict whether the optimizer picks a sequential scan or an index scan.</td><td>Step 4 cost lab</td></tr>
+      <tr><td>LO3</td><td>Create a composite index, read an <code>EXPLAIN</code> plan, and explain the plan change.</td><td>Step 5 real SQL lab</td></tr>
+      <tr><td>LO4</td><td>Choose an index for a workload and justify the read/write/storage trade-off.</td><td>Step 6 mini cases + final task</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- 3 EXPLANATION -->
+<section class="mod" id="s3">
+  <h2><span class="step-no">Step 3</span> Short explanation: how an index finds rows <span class="time">15 min</span></h2>
+  <div class="grid2">
+    <div>
+      <p>A table is stored in <b>pages</b> (blocks of ~8 KB). Without an index, the engine must read <i>every</i> page – a <b>sequential (full) scan</b>.</p>
+      <p>A <b>B+ tree</b> keeps keys sorted in a balanced tree. Inner nodes only guide the search; all keys live in the <b>leaves</b>, which are linked left-to-right. So:</p>
+      <ul>
+        <li><b>Point lookup</b> = walk root → leaf: about <i>log<sub>fanout</sub>(n)</i> page reads. With fanout 200, even 8 million keys need only 3–4 reads.</li>
+        <li><b>Range lookup</b> = find the first key, then follow the leaf links.</li>
+        <li><b>Hash index</b> = one bucket jump for <code>=</code>, but keys are not ordered, so it cannot help <code>&gt;=</code>, <code>BETWEEN</code> or <code>ORDER BY</code>.</li>
+      </ul>
+      <div class="callout"><b>Composite index</b> <code>(customer_id, created_at)</code> sorts by customer first, then date <i>inside</i> each customer – like a phone book sorted by surname, then first name. Equality column first, range column second.</div>
+    </div>
+    <div class="box">
+      <h3 style="margin-top:0">🌳 B+ tree explorer</h3>
+      <p style="margin-top:0">60 keys, fanout 4. Search a key or a range and count the pages read.</p>
+      <div class="ctrl">
+        <label for="tkey">From key</label> <input id="tkey" type="number" min="1" max="120" value="42" style="width:80px">
+        <label for="tkey2">to</label> <input id="tkey2" type="number" min="1" max="120" value="" placeholder="(optional)" style="width:100px">
+        <button id="tgo">Search</button><button class="ghost" id="treset">Reset</button>
+      </div>
+      <div class="tree" id="tree" aria-label="B+ tree diagram"></div>
+      <div class="counter" aria-live="polite">
+        <div>Index pages read: <b id="cIdx">0</b></div>
+        <div>Full scan would read: <b id="cScan">0</b> leaf pages</div>
+      </div>
+      <p id="tmsg" class="time" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<!-- 4 COST LAB -->
+<section class="mod" id="s4">
+  <h2><span class="step-no">Step 4</span> Activity A – Cost lab: be the optimizer <span class="time">15 min</span></h2>
+  <p>A cost-based optimizer estimates how many rows match (<b>cardinality = rows × selectivity</b>) and the cost of each possible plan, then picks the cheapest. Move the sliders and watch the plan <i>flip</i>. The model is a simplified version of PostgreSQL’s (sequential page = 1, random page = 4, CPU per row = 0.01).</p>
+  <div class="grid2">
+    <div>
+      <div class="ctrl"><label for="rows">Table rows</label> <output id="rowsO"></output><input id="rows" type="range" min="3" max="7.3" step="0.1" value="6.7"></div>
+      <div class="ctrl"><label for="cust">Distinct customers</label> <output id="custO"></output><input id="cust" type="range" min="1" max="5" step="0.1" value="4"></div>
+      <div class="ctrl"><label for="frac">Share of rows with created_at ≥ start date</label> <output id="fracO"></output><input id="frac" type="range" min="0.5" max="100" step="0.5" value="5"></div>
+      <div class="ctrl"><label for="useCust">Filter on customer_id?</label>
+        <select id="useCust"><option value="1">Yes – customer_id = 10</option><option value="0">No – only the date filter</option></select></div>
+      <div class="ctrl"><label for="idx">Available index</label>
+        <select id="idx">
+          <option value="none">No index</option>
+          <option value="c">B+ tree on (customer_id)</option>
+          <option value="cd" selected>B+ tree on (customer_id, created_at)</option>
+          <option value="dc">B+ tree on (created_at, customer_id)</option>
+          <option value="hash">Hash index on (customer_id)</option>
+        </select></div>
+    </div>
+    <div>
+      <div class="box">
+        <div>Estimated matching rows: <b id="estRows" style="font-family:var(--mono)"></b> &nbsp;(selectivity <span id="estSel" style="font-family:var(--mono)"></span>)</div>
+        <div class="bars" id="bars" style="margin-top:8px"></div>
+        <pre class="plan" id="planTxt" aria-live="polite"></pre>
+      </div>
+    </div>
+  </div>
+  <div class="callout warn" id="labTip"></div>
+  <details class="box"><summary><b>Challenges – try them (click to open)</b></summary>
+    <ol>
+      <li>With the composite index, raise the date share to 100%. Does the index still win? Why?</li>
+      <li>Switch the filter to “only the date filter” with the <code>(customer_id, created_at)</code> index. Why can’t the index be used efficiently?</li>
+      <li>Choose the hash index and keep the customer filter. What part of the WHERE clause can it serve?</li>
+      <li>Set customers to ~10. Find the selectivity at which the optimizer gives up on the index.</li>
+    </ol>
+    <p><b>Check yourself:</b> 1) yes for a single customer – the customer column alone is selective; 2) the leading column is not filtered, so the tree order does not help (full index or table scan); 3) only <code>customer_id = 10</code>, the date range is filtered afterwards; 4) roughly when more than ~5–15 % of rows match, random page reads cost more than reading everything sequentially.</p>
+  </details>
+</section>
+
+<!-- 5 SQL LAB -->
+<section class="mod" id="s5">
+  <h2><span class="step-no">Step 5</span> Activity B – Real SQL lab (SQLite in your browser) <span class="time">25 min</span></h2>
+  <p>This runs a real <b>SQLite</b> engine (sql.js / WebAssembly) on your device. Plans are produced by the real optimizer, exactly as on the lecture slides – you can repeat it in DB Fiddle (PostgreSQL) with <code>EXPLAIN (ANALYZE, BUFFERS)</code>.</p>
+  <div id="sqlStatus" class="callout">Loading SQLite engine…</div>
+  <ol>
+    <li><button id="bSetup" disabled>① Create schema + 200,000 orders</button></li>
+    <li><button id="bPlan1" disabled>② EXPLAIN the selective query</button> <button id="bTime1" class="ghost" disabled>⏱ time it</button></li>
+    <li><button id="bIndex" disabled>③ CREATE composite index</button></li>
+    <li><button id="bPlan2" disabled>④ EXPLAIN again</button> <button id="bTime2" class="ghost" disabled>⏱ time it</button></li>
+    <li><button id="bWrong" class="ghost" disabled>⑤ Bonus: try (created_at, customer_id) instead</button> <button id="bDrop" class="ghost" disabled>Drop all indexes</button></li>
+  </ol>
+  <label for="sqlBox">SQL editor (you can edit and run anything):</label>
+  <textarea id="sqlBox" class="sql" spellcheck="false">EXPLAIN QUERY PLAN
+SELECT * FROM orders
+WHERE customer_id = 10 AND created_at >= '2026-10-01';</textarea>
+  <button id="bRun" disabled>Run ▶</button>
+  <span id="sqlMsg" class="time" aria-live="polite"></span>
+  <div class="result" id="sqlOut"></div>
+  <div class="grid2" style="margin-top:12px">
+    <div class="box"><h3 style="margin-top:0">Timing log</h3><table id="timeLog"><thead><tr><th>Run</th><th>Plan</th><th>Avg time</th><th>Rows</th></tr></thead><tbody></tbody></table></div>
+    <div class="box"><h3 style="margin-top:0">How to read the plan</h3>
+      <p><span class="tag scan">SCAN orders</span> = reads every row (full table scan).</p>
+      <p><span class="tag idx">SEARCH orders USING INDEX … (customer_id=? AND created_at&gt;?)</span> = walks the B+ tree using <i>both</i> columns.</p>
+      <p>Only <code>(customer_id=?)</code> in the plan means the index serves the first column; the date is checked row by row afterwards.</p></div>
+  </div>
+  <div class="callout">Was your Step 1 prediction right? <span id="predEcho">Make a prediction in Step 1 first.</span></div>
+</section>
+
+<!-- 6 MINI CASES -->
+<section class="mod" id="s6">
+  <h2><span class="step-no">Step 6</span> Activity C – Mini cases: choose the index <span class="time">10 min</span></h2>
+  <p>Each choice has a consequence. Pick one and read the feedback – then try the other options to compare.</p>
+  <div id="cases"></div>
+</section>
+
+<!-- 7 QUIZ -->
+<section class="mod" id="s7">
+  <h2><span class="step-no">Step 7</span> Knowledge check <span class="time">10 min</span></h2>
+  <p>Each answer comes with an explanation. Aim for 6/8 or higher.</p>
+  <div id="quiz"></div>
+  <p class="score" id="quizScore" aria-live="polite"></p>
+</section>
+
+<!-- 8 SUMMARY -->
+<section class="mod" id="s8">
+  <h2><span class="step-no">Step 8</span> Summary, final task &amp; next topic <span class="time">5 min + task</span></h2>
+  <div class="grid2">
+    <div>
+      <h3>Key takeaways</h3>
+      <ol>
+        <li>B+ trees give O(log n) lookups and ordered ranges; hash indexes only serve equality.</li>
+        <li>The optimizer chooses by <b>estimated cost</b>, driven by statistics and selectivity – not by “an index exists”.</li>
+        <li>Low selectivity (few rows) → index scan. Many rows → sequential scan is cheaper.</li>
+        <li>Composite index order matters: <b>equality columns first, range column last</b>.</li>
+        <li>Every index speeds reads but costs writes and storage – index for the workload.</li>
+      </ol>
+      <div class="callout"><b>Next: Topic 6 – Recovery.</b> Indexes are data structures too: after a crash, the write-ahead log must restore both table pages and B+ tree pages consistently.</div>
+    </div>
+    <div class="box">
+      <h3 style="margin-top:0">📝 Final task (from slide 8)</h3>
+      <p>Deliver: <b>schema/structure, query, result (plan before/after) and a short trade-off justification</b>. Draft it here, check the rubric, then download.</p>
+      <label for="task">Your answer</label>
+      <textarea id="task" class="note" placeholder="1) Schema … 2) Query … 3) Plan before/after … 4) Why this index, and what it costs on INSERT/UPDATE …"></textarea>
+      <ul class="check" id="rubric">
+        <li><label><input type="checkbox"> Schema and index DDL included</label></li>
+        <li><label><input type="checkbox"> EXPLAIN output before and after</label></li>
+        <li><label><input type="checkbox"> Plan change explained with selectivity</label></li>
+        <li><label><input type="checkbox"> Column order of the composite index justified</label></li>
+        <li><label><input type="checkbox"> Write/storage cost of the index discussed</label></li>
+      </ul>
+      <button id="dlTask">Download my answer (.txt)</button>
+    </div>
+  </div>
+  <h3>Self-assessment</h3>
+  <p>How confident are you now with each outcome? <span id="conf"></span></p>
+  <p class="time">Further practice: repeat Step 5 in <a href="https://www.db-fiddle.com/" target="_blank" rel="noopener">DB Fiddle (PostgreSQL)</a> with <code>EXPLAIN (ANALYZE, BUFFERS)</code>, or <a href="https://sqlime.org/" target="_blank" rel="noopener">Sqlime (SQLite)</a>.</p>
+</section>
+
+</main>
+<footer>Advanced Database Systems – Topic 5 interactive module · Built by Muhammad Zeeshan (ID 326131-83089, Group 4753) · Based on Lecture 5 slides “Indexing and Query Optimization” · Progress is kept only in this browser.</footer>
+
+<script src="js/content.js"></script>
+<script src="js/tree.js"></script>
+<script src="js/costlab.js"></script>
+<script src="js/app.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/sql-wasm.js" defer></script>
+<script src="js/sqllab.js" defer></script>
+</body>
+</html>
